@@ -18,9 +18,11 @@ package jose
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"fmt"
 	"io"
 	"reflect"
@@ -166,7 +168,18 @@ func TestSignerWithBrokenRand(t *testing.T) {
 
 	defer resetRandReader()
 
+	// Since Go 1.20, crypto/rsa signs PKCS#1 v1.5 deterministically and never
+	// reads the rand reader, so a broken reader cannot make RS* signing fail.
+	pkcs1v15IgnoresRand := false
+	if _, err := rsa.SignPKCS1v15(bytes.NewReader(nil), rsaTestKey, crypto.SHA256, make([]byte, 32)); err == nil {
+		pkcs1v15IgnoresRand = true
+	}
+
 	for _, alg := range sigAlgs {
+		if pkcs1v15IgnoresRand && (alg == RS256 || alg == RS384 || alg == RS512) {
+			t.Logf("skipping %s: crypto/rsa (Go 1.20+) signs PKCS#1 v1.5 deterministically and ignores the rand reader", alg)
+			continue
+		}
 		signingKey, verificationKey := GenerateSigningTestKey(alg)
 		for i, getReader := range readers {
 			RandReader = getReader()
