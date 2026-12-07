@@ -24,6 +24,7 @@ import (
 	"crypto/x509"
 	"math/big"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,27 @@ func TestCompactParseJWE(t *testing.T) {
 		if err == nil {
 			t.Error("Able to parse invalid message", msg)
 		}
+	}
+}
+
+func TestCompactParseJWETooManyPartsMemory(t *testing.T) {
+	// A compact message with a huge number of separators must be rejected
+	// without allocating memory proportional to the number of separators.
+	msg := "eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkExMjhHQ00ifQ.dGVzdA.dGVzdA.dGVzdA.dGVzdA" + strings.Repeat(".", 1<<20)
+
+	// Parsing copies the input once while stripping whitespace; splitting it on
+	// every separator would allocate many times the input size.
+	limit := uint64(4 * len(msg))
+
+	var err error
+	allocated := allocatedBytes(func() {
+		_, err = ParseEncrypted(msg)
+	})
+	if err == nil {
+		t.Error("Able to parse invalid message with too many parts")
+	}
+	if allocated > limit {
+		t.Errorf("ParseEncrypted allocated %d bytes for a %d byte message with too many parts, want at most %d", allocated, len(msg), limit)
 	}
 }
 
@@ -651,4 +673,53 @@ func TestJWEWithNullAlg(t *testing.T) {
 	// {"alg":null,"enc":"A128GCM"}
 	serialized := `{"protected":"eyJhbGciOm51bGwsImVuYyI6IkExMjhHQ00ifQ"}`
 	ParseEncrypted(serialized)
+}
+
+func TestEmptyEncryptedKey(t *testing.T) {
+	// These inputs use key wrapping with an empty wrapped key.
+	// All fields except the unprotected header are empty; in particular "JWE Encrypted Key" is empty.
+	serializedCompact := `eyJhbGciOiJQQkVTMi1IUzUxMitBMjU2S1ciLCJjdHkiOiJhcHBsaWNhdGlvbi9qd2sranNvbiIsImVuYyI6IkEyNTZHQ00iLCJwMmMiOjIxMDAwMCwicDJzIjoiY000YyJ9....`
+	serializedJSON := `{"unprotected":{"alg":"PBES2-HS512+A256KW","cty":"application/jwk+json","enc":"A256GCM","p2c":210000,"p2s":"cM4c"}}`
+	item, err := ParseEncrypted(serializedCompact)
+	if err != nil {
+		t.Fatalf("ParseEncrypted(%q): %s", serializedCompact, err)
+	}
+
+	secret := []byte("valid-key-used-for-decryption")
+
+	// Note: we check this "want" value to distinguish from other error cases, but future refactorings to give
+	// a more useful error message would be okay.
+	want := "go-jose/go-jose: error in cryptographic primitive"
+	_, err = item.Decrypt(secret)
+	if err == nil {
+		t.Errorf("Decrypt() after ParseEncrypted() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("Decrypt() after ParseEncrypted() with empty encrypted key: got %q, want %q", err, want)
+	}
+
+	_, _, _, err = item.DecryptMulti(secret)
+	if err == nil {
+		t.Errorf("DecryptMulti() after ParseEncrypted() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("DecryptMulti() after ParseEncrypted() with empty encrypted key: got %q, want %q", err, want)
+	}
+
+	item, err = ParseEncrypted(serializedJSON)
+	if err != nil {
+		t.Fatalf("ParseEncryptedJSON(%q): %s", serializedJSON, err)
+	}
+
+	_, err = item.Decrypt(secret)
+	if err == nil {
+		t.Errorf("Decrypt() after ParseEncryptedJSON() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("Decrypt() after ParseEncryptedJSON() with empty encrypted key: got %q, want %q", err, want)
+	}
+
+	_, _, _, err = item.DecryptMulti(secret)
+	if err == nil {
+		t.Errorf("DecryptMulti() after ParseEncryptedJSON() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("DecryptMulti() after ParseEncryptedJSON() with empty encrypted key: got %q, want %q", err, want)
+	}
 }

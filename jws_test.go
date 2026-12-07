@@ -119,6 +119,9 @@ func TestCompactParseJWS(t *testing.T) {
 		"////.eyJhbGciOiJYWVoifQ.c2lnbmF0dXJl",
 		// Invalid header
 		"cGF5bG9hZA.cGF5bG9hZA.c2lnbmF0dXJl",
+		// Too many parts
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.....................................................",
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.cGF5bG9hZA.cGF5bG9hZA.cGF5bG9hZA....................",
 	}
 
 	for i := range failures {
@@ -126,6 +129,37 @@ func TestCompactParseJWS(t *testing.T) {
 		if err == nil {
 			t.Error("Able to parse invalid message")
 		}
+	}
+}
+
+func TestCompactParseJWSTooManyPartsMemory(t *testing.T) {
+	// A compact message with a huge number of separators must be rejected
+	// without allocating memory proportional to the number of separators.
+	msg := "eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl" + strings.Repeat(".", 1<<20)
+
+	// Parsing copies the input once while stripping whitespace; splitting it on
+	// every separator would allocate many times the input size.
+	limit := uint64(4 * len(msg))
+
+	var err error
+	allocated := allocatedBytes(func() {
+		_, err = ParseSigned(msg)
+	})
+	if err == nil {
+		t.Error("Able to parse invalid message with too many parts")
+	}
+	if allocated > limit {
+		t.Errorf("ParseSigned allocated %d bytes for a %d byte message with too many parts, want at most %d", allocated, len(msg), limit)
+	}
+
+	allocated = allocatedBytes(func() {
+		_, err = ParseDetached(msg, []byte("payload"))
+	})
+	if err == nil {
+		t.Error("Able to parse invalid detached message with too many parts")
+	}
+	if allocated > limit {
+		t.Errorf("ParseDetached allocated %d bytes for a %d byte message with too many parts, want at most %d", allocated, len(msg), limit)
 	}
 }
 

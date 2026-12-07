@@ -40,6 +40,49 @@ func TestInvalidSymmetricAlgorithms(t *testing.T) {
 	}
 }
 
+func TestSymmetricDecryptKeyMissingEncryptedKey(t *testing.T) {
+	dec := &symmetricKeyCipher{key: make([]byte, 16)}
+	generator := randomKeyGenerator{size: 16}
+
+	for _, alg := range []KeyAlgorithm{A128KW, A128GCMKW, PBES2_HS256_A128KW} {
+		headers := rawHeader{}
+		if err := headers.set(headerAlgorithm, alg); err != nil {
+			t.Fatal(err)
+		}
+
+		// Missing recipient
+		want := "go-jose/go-jose: missing recipient"
+		_, err := dec.decryptKey(headers, nil, generator)
+		if err == nil {
+			t.Errorf("%s: symmetric decrypter accepted object with missing recipient", alg)
+		} else if err.Error() != want {
+			t.Errorf("%s: decryptKey with missing recipient: got %q, want %q", alg, err, want)
+		}
+
+		// Missing JWE Encrypted Key
+		want = "go-jose/go-jose: missing JWE Encrypted Key"
+		_, err = dec.decryptKey(headers, &recipientInfo{}, generator)
+		if err == nil {
+			t.Errorf("%s: symmetric decrypter accepted object with missing encrypted key", alg)
+		} else if err.Error() != want {
+			t.Errorf("%s: decryptKey with missing encrypted key: got %q, want %q", alg, err, want)
+		}
+	}
+
+	// JWE Encrypted Key too short to be unwrapped
+	headers := rawHeader{}
+	if err := headers.set(headerAlgorithm, A128KW); err != nil {
+		t.Fatal(err)
+	}
+	want := "go-jose/go-jose: JWE Encrypted Key too short"
+	_, err := dec.decryptKey(headers, &recipientInfo{encryptedKey: []byte("short")}, generator)
+	if err == nil {
+		t.Error("symmetric decrypter accepted object with short encrypted key")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with short encrypted key: got %q, want %q", err, want)
+	}
+}
+
 func TestAeadErrors(t *testing.T) {
 	aead := &aeadContentCipher{
 		keyBytes:     16,

@@ -24,6 +24,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"gopkg.in/go-jose/go-jose.v2/json"
 )
 
 func TestEd25519(t *testing.T) {
@@ -163,21 +165,75 @@ func TestInvalidECDecrypt(t *testing.T) {
 
 	generator := randomKeyGenerator{size: 16}
 
+	recipient := recipientInfo{
+		// decryptKey will error out before the contents here matter
+		encryptedKey: []byte("not used"),
+	}
 	// Missing epk header
 	headers := rawHeader{}
 	headers.set(headerAlgorithm, ECDH_ES)
 
-	_, err := dec.decryptKey(headers, nil, generator)
+	want := "go-jose/go-jose: missing epk header"
+	_, err := dec.decryptKey(headers, &recipient, generator)
 	if err == nil {
 		t.Error("ec decrypter accepted object with missing epk header")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with missing epk header: got %q, want %q", err, want)
 	}
 
 	// Invalid epk header
-	headers.set(headerEPK, &JSONWebKey{})
+	invalid := json.RawMessage("invalid")
+	headers["epk"] = &invalid
 
-	_, err = dec.decryptKey(headers, nil, generator)
+	want = "go-jose/go-jose: invalid epk header"
+	_, err = dec.decryptKey(headers, &recipient, generator)
 	if err == nil {
 		t.Error("ec decrypter accepted object with invalid epk header")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with invalid epk header: got %q, want %q", err, want)
+	}
+}
+
+func TestECDecryptKeyMissingEncryptedKey(t *testing.T) {
+	dec := ecDecrypterSigner{
+		privateKey: ecTestKey256,
+	}
+
+	generator := randomKeyGenerator{size: 16}
+
+	headers := rawHeader{}
+	if err := headers.set(headerAlgorithm, ECDH_ES_A128KW); err != nil {
+		t.Fatal(err)
+	}
+	if err := headers.set(headerEPK, &JSONWebKey{Key: &ecTestKey256.PublicKey}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing recipient
+	want := "go-jose/go-jose: missing recipient"
+	_, err := dec.decryptKey(headers, nil, generator)
+	if err == nil {
+		t.Error("ec decrypter accepted object with missing recipient")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with missing recipient: got %q, want %q", err, want)
+	}
+
+	// Missing JWE Encrypted Key
+	want = "go-jose/go-jose: missing JWE Encrypted Key"
+	_, err = dec.decryptKey(headers, &recipientInfo{}, generator)
+	if err == nil {
+		t.Error("ec decrypter accepted object with missing encrypted key")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with missing encrypted key: got %q, want %q", err, want)
+	}
+
+	// JWE Encrypted Key too short to be unwrapped
+	want = "go-jose/go-jose: JWE Encrypted Key too short"
+	_, err = dec.decryptKey(headers, &recipientInfo{encryptedKey: []byte("short")}, generator)
+	if err == nil {
+		t.Error("ec decrypter accepted object with short encrypted key")
+	} else if err.Error() != want {
+		t.Errorf("decryptKey with short encrypted key: got %q, want %q", err, want)
 	}
 }
 
@@ -364,6 +420,12 @@ func estInvalidECPublicKey(t *testing.T) {
 		D: fromBase64Int("0_NxaRPUMQoAJt50Gz8YiTr8gRTwyEaCumd-MToTmIo"),
 	}
 
+	recipient := recipientInfo{
+		// encryptedKey must be non-empty to pass initial checks, but the actual
+		// bytes don't matter because we'll error out before using them.
+		encryptedKey: []byte("not used"),
+	}
+
 	headers := rawHeader{}
 	headers.set(headerAlgorithm, ECDH_ES)
 	headers.set(headerEPK, &JSONWebKey{
@@ -374,7 +436,7 @@ func estInvalidECPublicKey(t *testing.T) {
 		privateKey: ecTestKey256,
 	}
 
-	_, err := dec.decryptKey(headers, nil, randomKeyGenerator{size: 16})
+	_, err := dec.decryptKey(headers, &recipient, randomKeyGenerator{size: 16})
 	if err == nil {
 		t.Fatal("decrypter accepted JWS with invalid ECDH public key")
 	}
